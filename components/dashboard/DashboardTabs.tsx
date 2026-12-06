@@ -7,11 +7,17 @@
 // Grid / AG Studio" sponsor line.
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import OrdersGrid from "./OrdersGrid";
-import AnalyticsView from "./AnalyticsView";
-import ApprovalsGrid from "./ApprovalsGrid";
-import StudioView from "./StudioView";
 import type { ApprovalRecord, LedgerOrder } from "@/lib/ledger";
+
+function TabLoading() {
+  return <p role="status" className="text-sm text-neutral-400">Loading view…</p>;
+}
+
+const AnalyticsView = dynamic(() => import("./AnalyticsView"), { loading: TabLoading });
+const ApprovalsGrid = dynamic(() => import("./ApprovalsGrid"), { loading: TabLoading });
+const StudioView = dynamic(() => import("./StudioView"), { loading: TabLoading });
 
 const TABS = [
   { id: "orders", label: "Order ledger" },

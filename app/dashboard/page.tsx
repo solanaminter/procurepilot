@@ -7,18 +7,12 @@ import Link from "next/link";
 import DashboardTabs from "@/components/dashboard/DashboardTabs";
 import AgentIdentityBadge from "@/components/AgentIdentityBadge";
 import { fmtUSD } from "@/components/format";
-import {
-  getApprovals,
-  getLedgerOrders,
-  getLedgerSummary,
-} from "@/lib/ledger";
+import { getDashboardLedger } from "@/lib/ledger";
 
 export const dynamic = "force-dynamic";
 
 export default function Dashboard() {
-  const orders = getLedgerOrders();
-  const approvals = getApprovals();
-  const summary = getLedgerSummary();
+  const { orders, approvals, summary } = getDashboardLedger();
 
   const kpis = [
     {

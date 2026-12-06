@@ -382,7 +382,7 @@ function enrichLive(order: CreatedOrder, recordedAt?: string): LedgerOrder {
 }
 
 /** All orders: seeded history + live session orders, newest first. */
-export function getLedgerOrders(): LedgerOrder[] {
+export function getLedgerOrders(entries = readLiveLedger()): LedgerOrder[] {
   const seen = new Set<string>(SEEDED_IDS);
   const live: LedgerOrder[] = [];
   const pushLive = (o: CreatedOrder, recordedAt?: string) => {
@@ -392,7 +392,7 @@ export function getLedgerOrders(): LedgerOrder[] {
   };
   // File-backed entries first (visible across routes), then in-memory store
   // (covers direct non-route consumers); deduped by orderId either way.
-  for (const entry of readLiveLedger()) pushLive(entry.order, entry.recordedAt);
+  for (const entry of entries) pushLive(entry.order, entry.recordedAt);
   for (const o of listMockOrders()) pushLive(o);
   return [...SEEDED_ORDERS, ...live].sort(
     (a, b) => +new Date(b.createdAt) - +new Date(a.createdAt),
@@ -400,7 +400,7 @@ export function getLedgerOrders(): LedgerOrder[] {
 }
 
 /** Approval history, newest first. Seeded approvals come from the seed specs. */
-export function getApprovals(): ApprovalRecord[] {
+export function getApprovals(entries = readLiveLedger()): ApprovalRecord[] {
   const seeded: ApprovalRecord[] = SEEDED_ORDERS.filter((o) => o.approvedAt).map(
     (o, i) => ({
       approvalId: `APR-${2400 + i}`,
@@ -421,7 +421,7 @@ export function getApprovals(): ApprovalRecord[] {
     live.push(a);
   };
   // File-backed live orders imply an approval each (chat flow is tap-to-approve).
-  for (const entry of readLiveLedger()) {
+  for (const entry of entries) {
     const enriched = enrichLive(entry.order, entry.recordedAt);
     pushApproval({
       approvalId: `APR-${entry.order.orderId.replace(/^MOCK-/, "")}`,
@@ -440,8 +440,7 @@ export function getApprovals(): ApprovalRecord[] {
   );
 }
 
-export function getLedgerSummary(): LedgerSummary {
-  const orders = getLedgerOrders();
+export function getLedgerSummary(orders = getLedgerOrders()): LedgerSummary {
   const totalSpendCents = orders.reduce((s, o) => s + o.totalCents, 0);
   const totalSavingsCents = orders.reduce((s, o) => s + o.savingsCents, 0);
   const totalNaiveCents = totalSpendCents + totalSavingsCents;
@@ -454,4 +453,10 @@ export function getLedgerSummary(): LedgerSummary {
       totalNaiveCents > 0 ? (totalSavingsCents / totalNaiveCents) * 100 : 0,
     pendingApprovals: orders.filter((o) => o.status === "CREATED").length,
   };
+}
+
+export function getDashboardLedger() {
+  const entries = readLiveLedger();
+  const orders = getLedgerOrders(entries);
+  return { orders, approvals: getApprovals(entries), summary: getLedgerSummary(orders) };
 }

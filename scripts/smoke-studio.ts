@@ -10,7 +10,7 @@
 // a scripted ChatFn standing in for the model (same pattern as SarafuPay's
 // scripted-LLM e2e test), plus a dead-model check for graceful degradation.
 
-import { getLedgerOrders } from "../lib/ledger";
+import { getApprovals, getDashboardLedger, getLedgerOrders, getLedgerSummary } from "../lib/ledger";
 import { detectAnomalies } from "../lib/studio/anomalies";
 import { SPEND_AGENT_TOOLS } from "../lib/studio/tools";
 import { createAiHarness } from "../lib/studio/types";
@@ -55,6 +55,42 @@ async function main() {
   check(
     "detectors are deterministic",
     JSON.stringify(anomalies.map((a) => a.id)) === JSON.stringify(again.map((a) => a.id)),
+  );
+  if (normal) {
+    const previous = { ...normal, createdAt: "2026-01-01T00:00:00Z" };
+    const recent = {
+      ...previous,
+      orderId: "TEST-RECENT",
+      createdAt: "2026-01-08T00:00:00Z",
+      totalCents: previous.totalCents + 100,
+      lines: previous.lines.slice(0, 1).map((line) => ({
+        ...line,
+        unitPriceCents: line.unitPriceCents * 2,
+      })),
+    };
+    const pending = {
+      ...recent,
+      orderId: "TEST-PENDING",
+      status: "CREATED" as const,
+      createdAt: "2026-01-07T00:00:00Z",
+    };
+    const alerts = detectAnomalies([recent, pending, previous]);
+    check(
+      "anomaly scan keeps seven-day duplicates and same-date alert ordering, ignoring pending orders",
+      alerts.length === 2 &&
+        alerts[0].kind === "duplicate_order" && alerts[1].kind === "price_spike" &&
+        alerts.every((a) => a.orderId === recent.orderId && a.totalCents === recent.totalCents),
+    );
+  }
+
+  const dashboard = getDashboardLedger();
+  check(
+    "dashboard ledger returns the same orders, approvals and summary as the standalone readers",
+    JSON.stringify(dashboard) === JSON.stringify({
+      orders: getLedgerOrders(),
+      approvals: getApprovals(),
+      summary: getLedgerSummary(),
+    }),
   );
 
   // ── 2. Domain tools ─────────────────────────────────────────────────
