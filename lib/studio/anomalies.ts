@@ -45,10 +45,9 @@ export function settledOrders(orders: LedgerOrder[] = getLedgerOrders()): Ledger
 }
 
 function detectUnusualAmounts(orders: LedgerOrder[]): Anomaly[] {
-  const settled = settledOrders(orders);
-  const med = median(settled.map((o) => o.totalCents));
+  const med = median(orders.map((o) => o.totalCents));
   const threshold = med * UNUSUAL_AMOUNT_MULTIPLE;
-  return settled
+  return orders
     .filter((o) => o.totalCents > threshold)
     .map((o) => ({
       id: `anom-amount-${o.orderId}`,
@@ -68,6 +67,7 @@ function detectUnusualAmounts(orders: LedgerOrder[]): Anomaly[] {
 interface Purchase {
   orderId: string;
   createdAt: string;
+  timestamp: number;
   offerId: string;
   title: string;
   merchant: string;
@@ -77,12 +77,14 @@ interface Purchase {
 
 function purchasesByOffer(orders: LedgerOrder[]): Map<string, Purchase[]> {
   const byOffer = new Map<string, Purchase[]>();
-  for (const o of settledOrders(orders)) {
+  for (const o of orders) {
+    const timestamp = +new Date(o.createdAt);
     for (const l of o.lines) {
       const list = byOffer.get(l.offerId) ?? [];
       list.push({
         orderId: o.orderId,
         createdAt: o.createdAt,
+        timestamp,
         offerId: l.offerId,
         title: l.title,
         merchant: l.merchant,
@@ -93,21 +95,22 @@ function purchasesByOffer(orders: LedgerOrder[]): Map<string, Purchase[]> {
     }
   }
   for (const list of byOffer.values()) {
-    list.sort((a, b) => +new Date(a.createdAt) - +new Date(b.createdAt));
+    list.sort((a, b) => a.timestamp - b.timestamp);
   }
   return byOffer;
 }
 
-function detectDuplicates(orders: LedgerOrder[]): Anomaly[] {
+function detectDuplicates(
+  purchases: Map<string, Purchase[]>,
+  totals: Map<string, number>,
+): Anomaly[] {
   const out: Anomaly[] = [];
-  for (const list of purchasesByOffer(orders).values()) {
+  for (const list of purchases.values()) {
     for (let i = 1; i < list.length; i++) {
       const prev = list[i - 1];
       const cur = list[i];
-      const days =
-        (+new Date(cur.createdAt) - +new Date(prev.createdAt)) / 86_400_000;
+      const days = (cur.timestamp - prev.timestamp) / 86_400_000;
       if (days <= DUPLICATE_WINDOW_DAYS) {
-        const order = orders.find((o) => o.orderId === cur.orderId);
         out.push({
           id: `anom-dup-${cur.orderId}-${cur.offerId}`,
           kind: "duplicate_order",
@@ -120,7 +123,7 @@ function detectDuplicates(orders: LedgerOrder[]): Anomaly[] {
             `the previous order (${prev.orderId}, ${prev.quantity}× from ${prev.merchant}). ` +
             `Verify this wasn't a double-buy before approving.`,
           createdAt: cur.createdAt,
-          totalCents: order?.totalCents ?? 0,
+          totalCents: totals.get(cur.orderId) ?? 0,
         });
       }
     }
@@ -128,16 +131,18 @@ function detectDuplicates(orders: LedgerOrder[]): Anomaly[] {
   return out;
 }
 
-function detectPriceSpikes(orders: LedgerOrder[]): Anomaly[] {
+function detectPriceSpikes(
+  purchases: Map<string, Purchase[]>,
+  totals: Map<string, number>,
+): Anomaly[] {
   const out: Anomaly[] = [];
-  for (const list of purchasesByOffer(orders).values()) {
+  for (const list of purchases.values()) {
     for (let i = 1; i < list.length; i++) {
       const prev = list[i - 1];
       const cur = list[i];
       if (prev.unitPriceCents <= 0) continue;
       const drift = (cur.unitPriceCents - prev.unitPriceCents) / prev.unitPriceCents;
       if (drift >= PRICE_SPIKE_PCT) {
-        const order = orders.find((o) => o.orderId === cur.orderId);
         out.push({
           id: `anom-spike-${cur.orderId}-${cur.offerId}`,
           kind: "price_spike",
@@ -151,7 +156,7 @@ function detectPriceSpikes(orders: LedgerOrder[]): Anomaly[] {
             `${cur.createdAt.slice(0, 10)}). Consider re-running the comparison ` +
             `before this ships.`,
           createdAt: cur.createdAt,
-          totalCents: order?.totalCents ?? 0,
+          totalCents: totals.get(cur.orderId) ?? 0,
         });
       }
     }
@@ -161,10 +166,16 @@ function detectPriceSpikes(orders: LedgerOrder[]): Anomaly[] {
 
 /** All anomalies, newest first. Deterministic — same ledger, same output. */
 export function detectAnomalies(orders: LedgerOrder[] = getLedgerOrders()): Anomaly[] {
+  const settled = settledOrders(orders);
+  const purchases = purchasesByOffer(settled);
+  const totals = new Map<string, number>();
+  for (const order of orders) {
+    if (!totals.has(order.orderId)) totals.set(order.orderId, order.totalCents);
+  }
   const all = [
-    ...detectUnusualAmounts(orders),
-    ...detectDuplicates(orders),
-    ...detectPriceSpikes(orders),
+    ...detectUnusualAmounts(settled),
+    ...detectDuplicates(purchases, totals),
+    ...detectPriceSpikes(purchases, totals),
   ];
   return all.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
 }
